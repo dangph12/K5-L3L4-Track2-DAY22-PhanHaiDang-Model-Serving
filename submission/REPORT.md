@@ -34,9 +34,20 @@ Cả 3 mức đều lệch đúng **0,00 %** (≤ 2 %) vì Qwen3 dùng GQA full-
 
 ## 2 · Thứ tự prompt
 
-Dự đoán trước khi đo: Với prompt ~3.032 token (khối system + 18 tool cố định ~2.990 token), bố cục A giữ nguyên prefix sẽ dùng lại gần hết KV cache (`cache_n ≈ 2.990`, chỉ prefill vài chục token câu hỏi), còn bố cục B đặt đồng hồ lên đầu làm lệch token ngay đầu chuỗi nên mất prefix cache hoàn toàn (`cache_n` rất nhỏ) và TTFT chậm hơn A khoảng 15–30 lần. Với `--cache-reuse 256` trên B, dự đoán cơ chế dịch chuyển KV của llama.cpp có thể không cứu được hoàn toàn do token thay đổi nằm ở ngay đầu prompt mới (không phải cắt bớt lịch sử), nên B·reuse 256 sẽ gần bằng B·reuse 0.
+**Dự đoán trước khi đo:** Với prompt ~3.032 token (khối system + 18 tool cố định ~2.990 token), bố cục A giữ nguyên prefix sẽ dùng lại gần hết KV cache (`cache_n ≈ 2990`, chỉ prefill vài chục token câu hỏi), còn bố cục B đặt đồng hồ lên đầu làm lệch token ngay đầu chuỗi nên mất prefix cache hoàn toàn (`cache_n` rất nhỏ) và TTFT chậm hơn A khoảng 15–30 lần. Với `--cache-reuse 256` trên B, dự đoán cơ chế dịch chuyển KV của llama.cpp không cứu được do token thay đổi nằm ở đầu prompt mới (không phải cắt bớt lịch sử), nên `B·reuse 256` sẽ gần bằng `B·reuse 0`.
 
-[điền sau khi đo: TTFT trung vị của A, B (reuse 0), B (reuse 256), cache_n / prompt_n và đối chiếu với dự đoán.]
+**Kết quả đo thật** (`Qwen3-1.7B-Q4_K_M.gguf`, `-c 8192 -np 1`, 20 lượt mỗi biến thể sau 1 lượt warm-up):
+
+| Biến thể | TTFT trung vị | `prompt_n` trung vị | `cache_n` trung vị |
+|---|---:|---:|---:|
+| `A·reuse 0` | **209** ms (0,21 s) | 42 | 2990 |
+| `B·reuse 0` | **11566** ms (11,57 s) | 3018 | 14 |
+| `B·reuse 256` | **11533** ms (11,53 s) | 3018 | 14 |
+
+**Đối chiếu dự đoán và phân tích:**
+- Chiều hướng đúng với dự đoán, nhưng **mức chênh lớn hơn dự đoán**: B chậm hơn A tới **~55 lần** (11566 ms vs 209 ms, thay vì 15–30 lần như đoán). Lý do thể hiện trực tiếp qua `timings`: A lấy lại được `cache_n = 2990` token và chỉ phải prefill `prompt_n = 42` token câu hỏi; ngược lại B chỉ khớp đúng `cache_n = 14` token mở đầu trước chuỗi thời gian và phải prefill lại gần như toàn bộ `3018` token mỗi lượt.
+- `--cache-reuse 256` **không cứu được B** (TTFT 11533 ms, `cache_n = 14` giữ nguyên): vòng quét reuse trong `llama.cpp` chỉ bỏ qua token thừa nằm trong *cache cũ*, không bỏ qua token mới đã đổi của prompt hiện tại, nên một token đồng hồ thay đổi ở đầu chặn mọi khớp phía sau.
+- **Thí nghiệm tuỳ chọn `--trim-demo`** (bỏ hẳn đoạn ghi chú ca trước ở đầu prompt thay vì đổi token): với `reuse 0`, lượt `new` vẫn mất **11474 ms** (`prompt_n = 3000`, `cache_n = 3`); còn với `--cache-reuse 256`, lượt `new` tái sử dụng được `cache_n = 3002` token (`prompt_n = 1`), kéo TTFT xuống còn **321 ms** (nhanh hơn ~36 lần). Kết luận: giữ phần system + tool cố định ở đầu prompt (layout A) là bắt buộc cho Trợ lý Vận hành; `--cache-reuse` chỉ có tác dụng khi cắt bỏ đoạn đầu (trim history).
 
 ![TTFT theo lượt](../results/prompt_order.svg)
 
