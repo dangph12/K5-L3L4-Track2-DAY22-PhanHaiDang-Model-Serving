@@ -5,13 +5,13 @@ Model: Qwen3-1.7B Q4_K_M + Q8_0 (tier `8gb`, 2,9 GB; dùng thay Qwen3-8B của �
 
 ## Khuyến nghị
 
-[điền 2–3 câu: dùng engine nào, bản quant nào, mấy slot (-np); throughput hoặc goodput tại knee dưới SLO; bản đó qua gate hay không.]
+Dùng `llama.cpp` b12970 (`llama serve`, Vulkan trên GTX 1050 Mobile) với **`Qwen3-1.7B-Q4_K_M.gguf`**, **`-np 1`** (`-c 4096`), giữ khối system + 18 tool cố định ở đầu prompt (layout A, giúp TTFT trung vị còn 209 ms thay vì 11566 ms). Bản `Q4_K_M` **QUA** cả hai cửa gate đã chốt trước khi đo (mean KLD 0.0187 ≤ 0.05, top-1 90.54 % ≥ 88 %, 21/30 câu tiếng Việt chỉ kém Q8_0 1 câu = tụt 3.33 điểm % ≤ 5 điểm %) trong khi nhanh hơn Q8_0 **+41,9 %** ở decode (`45.4` vs `32.0 t/s`) và tiết kiệm 0,68 GiB VRAM. Dưới SLO TTFT p95 ≤ 2 s và ITL ≤ 100 ms, `-np 1` đạt knee **0.50** req/s (p95 TTFT `1.90 s`, ITL p50 `27 ms`, goodput tại knee `0.462` req/s, goodput tối đa `0.537` req/s); `-np 2` đẩy ITL lên 32–46 ms và vỡ ngưỡng TTFT p95 sớm hơn (knee `0.25` req/s), còn `-np 4` bị tràn VRAM làm đổ 4/29 layer sang CPU khiến ITL vọt 81–160 ms (vỡ SLO ITL, goodput sập xuống `0.159` req/s).
 
 | | Giá trị | Lấy từ |
 |---|---|---|
-| Bản quant khuyến nghị | [điền tên file] | `results/quant.json` |
-| Số slot (-np) | [điền] | `results/sweep.json` |
-| Knee dưới SLO (req/s) | [điền] | `results/sweep.json` |
+| Bản quant khuyến nghị | `Qwen3-1.7B-Q4_K_M` (QUA gate) | `results/quant.json` |
+| Số slot (-np) | `1` (`-c 4096`) | `results/sweep.json` |
+| Knee dưới SLO (req/s) | `0.5` (`0.50` req/s; goodput tại knee `0.462`, max `0.537`) | `results/sweep.json` |
 | SLO đã ghi trước khi đo | TTFT p95 ≤ 2 s · ITL ≤ 100 ms | `results/sweep.json` |
 
 ## 1 · KV calculator
@@ -72,12 +72,26 @@ Base logits 16-bit (`Qwen3-1.7B-BF16.kld`, 620 MB, 8 chunk × 512 token trên `d
 
 ## 4 · Knee
 
-**SLO và dự đoán trước khi đo:** SLO cố định **TTFT p95 ≤ 2 s**, **ITL ≤ 100 ms**, tải open-loop Poisson (`shared` prefix đã warm-up mọi slot, `--n 20`, `--n-predict 32`, `ignore_eos=True`, `-c = 4096 × -np`). Dự đoán trên GTX 1050 Mobile 4 GB VRAM: `-np 2` sẽ dời knee cao hơn `-np 1` nhờ chồng lấp decode/prefill nhẹ, còn `-np 4` tiêu tốn gần 1,75 GiB KV cache (cộng 1,03 GiB weights ≈ 2,8 GiB VRAM) và làm chia nhỏ băng thông decode nên ITL tăng lên rõ rệt và knee khó vượt xa `-np 2`.
+**SLO và dự đoán trước khi đo:** SLO cố định **TTFT p95 ≤ 2 s**, **ITL ≤ 100 ms**, tải open-loop Poisson (`shared` prefix, đã warm-up đủ mọi slot để mỗi slot đều có sẵn `cache_n = 2986` token, `--n 20`, `--n-predict 32`, `ignore_eos=True`, cùng `seed=22`, `-c = 4096 × -np`). Dự đoán trước khi đo là `-np 2` sẽ dời knee cao hơn `-np 1`, còn `-np 4` bị nặng KV cache trên 4 GB VRAM nên ITL tăng và khó vượt `-np 2`.
 
-[điền sau khi đo: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
+**Kết quả đo thật** (`Qwen3-1.7B-Q4_K_M.gguf`, dải rate `0.25, 0.38, 0.50, 0.62, 0.75, 1.00, 1.25` req/s):
+
+| `-np` | `-c` (KV f16) | `p95 TTFT` theo rate (0.25 / 0.38 / 0.50 / 0.62 / 0.75 / 1.00 / 1.25 req/s) | Knee TTFT (req/s) | ITL p50 (tải nhẹ → cao) | Goodput max (req/s) |
+|---:|---:|---|---:|---:|---:|
+| **`1`** | 4096 (448 MiB) | **1.31 / 1.62 / 1.90** / 2.24 / 2.78 / 4.76 / 7.55 s | **0.5** (`0.50`) | **26 → 30 ms** | **0.537** (tại 0.62/s; tại knee: 0.462) |
+| **`2`** | 8192 (896 MiB) | **1.36** / 2.21 / 2.04 / 2.20 / 2.30 / 3.98 / 6.37 s | **0.25** | **32 → 46 ms** | **0.568** (tại 0.75/s) |
+| **`4`** | 16384 (1792 MiB) | **0.74 / 1.12 / 1.55** / 3.53 / 6.03 s | **0.5** *(chỉ tính TTFT; vỡ ITL từ 0.38/s)* | **81 → 160 ms** *(> 100 ms!)* | **0.159** (tại 0.25/s) |
+
+**Phân tích và đối chiếu dự đoán:**
+- **Dự đoán `-np 2` thắng `-np 1` về knee là SAI trên GTX 1050 Mobile:** ở `-np 1`, đường `p95 TTFT` tăng mượt (`1.31 → 1.62 → 1.90 s`), giữ ổn định dưới SLO 2 s tới knee **0.50 req/s** với nhịp decode rất ổn định (**ITL p50 26–30 ms**, nhỏ hơn ~3,5 lần so với SLO 100 ms). Khi nâng lên `-np 2`, hai slot chạy đồng thời chia sẻ băng thông và lõi tính của GTX 1050 nên mỗi bước decode chậm hơn (**ITL p50 tăng lên 32–46 ms**) và khi có cụm 2 request Poisson đến sát nhau, `p95 TTFT` chạm `2.21 s` ngay tại `0.38 req/s` (rồi `2.04 s` ở `0.50 req/s` — có răng cưa nhẹ của mẫu 20 request), kéo knee xuống **0.25 req/s** dù ở tải nặng hơn (`0.75–1.25 req/s`) `-np 2` có goodput đỉnh nhỉnh hơn chút (`0.568` vs `0.537 req/s`).
+- **Cái giá chí mạng của `-np 4` trên GPU 4 GB VRAM (liên kết trực tiếp với Task 1):** với `-c 16384`, riêng KV cache `f16` đã tốn **1792 MiB**; cộng trọng số `Q4_K_M` và buffer tính toán, tổng VRAM dự kiến là **2898 MiB** trên 3617 MiB VRAM trống. Cơ chế tự fit bộ nhớ của `llama.cpp` (giữ biên 1024 MiB) buộc phải **đẩy 4/29 layer (362 MiB weights + 256 MiB KV cache) sang CPU** (chỉ còn 25/29 layer trên `Vulkan0`). Nhờ có 4 slot nhận request song song nên `p95 TTFT` ở mức thấp (`0.25–0.50 req/s`) vẫn ≤ 2 s (`0.74 / 1.12 / 1.55 s`), nhưng **nhịp decode sụp đổ**: `ITL p50` vọt lên **81 ms** (0.25/s) → **101 ms** (0.38/s) → **130 ms** (0.50/s) → **160 ms** (0.75/s), vi phạm SLO `ITL ≤ 100 ms` và làm goodput tụt thảm hại xuống **0.159 req/s** (thấp hơn `-np 1` tới 3,4 lần). Điều này cho thấy chỉ nhìn `knee_rate` theo TTFT mà bỏ qua ITL và goodput sẽ dẫn đến quyết định sai hoàn toàn.
 
 ![Knee](../results/sweep.svg)
 
 ## Giới hạn
 
-[điền: điều gì có thể làm số của bạn sai hoặc không áp dụng được ở nơi khác: máy đang chạy app khác, số lần lặp, model nhỏ hơn đề, tập văn bản KLD nhỏ, task tiếng Việt chỉ 30 câu…]
+- **Model nhỏ hơn đề bài:** Do GTX 1050 Mobile chỉ có 4 GB VRAM, báo cáo dùng **Qwen3-1.7B** (tier `8gb`) thay cho Qwen3-8B của đề. Với 8B, mỗi token KV tốn 144 KiB thay vì 112 KiB và mỗi lượt prefill/decode nặng hơn nhiều lần, nên cả TTFT, knee và thứ tự tối ưu giữa các mức `-np` trên máy RAM/VRAM lớn hơn sẽ khác.
+- **Điều kiện chạy trên laptop Windows 10:** Trong quá trình đo, hệ điều hành Windows DWM và tiến trình nền `LlamaApp` vẫn tiêu thụ một phần VRAM (còn ~3,62 GiB trống trên GTX 1050 4 GB), ảnh hưởng trực tiếp tới ngưỡng tràn VRAM của `-np 4` và gây biến thiên nhỏ giữa các lần chạy (độ lệch chuẩn `tg128` khoảng ±1,0–1,7 t/s). Ngoài ra máy laptop nóng dần qua các bước đo dài.
+- **Cỡ mẫu thống kê nhỏ ở Task 4:** Mỗi mức rate chỉ bắn **20 request** (p95 là giá trị lớn thứ 19/20), nên dễ xuất hiện răng cưa nhỏ quanh biên SLO (như `-np 2` có p95 `2.21 s` ở `0.38/s` nhưng `2.04 s` ở `0.50/s`); cần ≥ 100–200 request/mức và khoảng thời gian dài hơn trước khi chốt capacity production.
+- **Phạm vi đánh giá chất lượng ở Task 3:** KLD chỉ đo trên **8 chunk × 512 token** văn bản LogiX tổng hợp (`kld_text.txt`), và Cửa 3 chỉ gồm **30 task tiếng Việt** (chênh lệch ±1 câu tương đương ±3,33 điểm %, sát biên nhiễu thống kê). **Cửa 2 (context dài / needle-in-a-haystack ở 16k–32k)** chưa được đo trong buổi lab và bắt buộc phải bổ sung trước khi đưa lên production.
+- **KV cache mặc định `f16` trong Task 4:** Nếu bật KV cache lượng tử hoá (`-ctk q8_0 -ctv q8_0 -fa on`, giảm KV ở `-np 4` từ 1792 MiB xuống 952 MiB), `-np 4` có thể không bị tràn 4 layer sang CPU nữa; đây là hướng tối ưu đáng thử tiếp theo kèm kiểm tra lại Cửa 1 KLD.
