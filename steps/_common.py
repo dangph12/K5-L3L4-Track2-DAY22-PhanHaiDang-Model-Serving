@@ -51,7 +51,9 @@ def save(name: str, data: dict) -> Path:
     p = RESULTS / name
     text = json.dumps(data, ensure_ascii=False, indent=1)
     # results/ gets committed: write the lab folder as "." and the home folder as "~", so no username leaks.
-    text = text.replace(json.dumps(str(ROOT))[1:-1] + "/", "").replace(json.dumps(str(Path.home()))[1:-1], "~")
+    root_s = json.dumps(str(ROOT))[1:-1]
+    home_s = json.dumps(str(Path.home()))[1:-1]
+    text = text.replace(root_s + "/", "").replace(root_s + "\\\\", "").replace(home_s, "~")
     p.write_text(text, encoding="utf-8")
     print(f"→ {p.relative_to(ROOT)}")
     return p

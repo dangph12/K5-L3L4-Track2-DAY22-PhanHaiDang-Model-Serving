@@ -10,12 +10,21 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+_UNIFIED_SUBCMD = {
+    "llama-server": "serve",
+    "llama-bench": "bench",
+    "llama-perplexity": "perplexity",
+    "llama-quantize": "quantize",
+}
+
 
 def find(binary: str) -> str:
     """Find a llama.cpp binary: $LLAMA_BIN_DIR first, then PATH."""
     d = os.environ.get("LLAMA_BIN_DIR")
-    if d and (Path(d) / binary).exists():
-        return str(Path(d) / binary)
+    if d:
+        for name in (binary, binary + ".exe"):
+            if (Path(d) / name).exists():
+                return str(Path(d) / name)
     p = shutil.which(binary)
     if not p:
         raise SystemExit(
@@ -25,9 +34,26 @@ def find(binary: str) -> str:
     return p
 
 
+def find_cmd(binary: str) -> list[str]:
+    """Return argv prefix for a llama.cpp tool, supporting both standalone binaries and unified `llama` CLI."""
+    d = os.environ.get("LLAMA_BIN_DIR")
+    if d:
+        for name in (binary, binary + ".exe"):
+            if (Path(d) / name).exists():
+                return [str(Path(d) / name)]
+    p = shutil.which(binary)
+    if p:
+        return [p]
+    sub = _UNIFIED_SUBCMD.get(binary)
+    llama = shutil.which("llama")
+    if sub and llama:
+        return [llama, sub]
+    return [find(binary)]
+
+
 def version() -> str:
     try:
-        out = subprocess.run([find("llama-server"), "--version"], capture_output=True, text=True, timeout=30)
+        out = subprocess.run(find_cmd("llama-server") + ["--version"], capture_output=True, text=True, timeout=30)
         return " ".join((out.stdout + out.stderr).split())[:160]
     except Exception as e:  # noqa: BLE001 - only used as a label in results
         return f"unknown ({e})"
@@ -48,7 +74,7 @@ def llama_server(model: str, port: int = 8792, ctx: int = 4096, parallel: int = 
     url = f"http://127.0.0.1:{port}"
     if healthy(url):
         raise SystemExit(f"Port {port} đang có server khác chạy. Tắt nó hoặc dùng --port khác.")
-    argv = [find("llama-server"), "-m", model, "-c", str(ctx), "-np", str(parallel), "--port", str(port),
+    argv = find_cmd("llama-server") + ["-m", model, "-c", str(ctx), "-np", str(parallel), "--port", str(port),
             "--host", "127.0.0.1", "--no-webui"] + (["-v"] if verbose else []) + list(extra or [])
     log = Path(log)
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -66,7 +92,10 @@ def llama_server(model: str, port: int = 8792, ctx: int = 4096, parallel: int = 
             time.sleep(0.4)
         yield url, argv
     finally:
-        proc.send_signal(signal.SIGINT)
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
         try:
             proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
