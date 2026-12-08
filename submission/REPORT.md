@@ -18,7 +18,9 @@ Dùng `llama.cpp` b12970 (`llama serve`, Vulkan trên GTX 1050 Mobile) với **`
 
 Công thức cho kiến trúc attention chuẩn (GQA, không sliding window, không hybrid/MLA):
 
-$$\text{bytes/token} = 2 \times \text{layers} \times \text{kv\_heads} \times \text{head\_dim} \times \text{bytes/element}$$
+```text
+bytes/token = 2 × layers × kv_heads × head_dim × bytes/element
+```
 
 Tính bằng `servekit/kv.py` (tất cả 5 config trong `data/configs/`, kiểu `f16` = 2 byte/element):
 - **Qwen3-0.6B** và **Qwen3-1.7B** (28 layers, 8 kv_heads, head_dim 128): **114.688** B/token (112 KiB/token) → **448,00 MiB** ở `-c 4096` (3.584 MiB ở 32k).
