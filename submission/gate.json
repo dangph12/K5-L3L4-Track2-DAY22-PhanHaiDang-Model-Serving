@@ -1,6 +1,6 @@
 {
- "max_mean_kld": null,
- "min_same_top_pct": null,
- "max_vi_drop_pts": null,
- "why": ""
+ "max_mean_kld": 0.05,
+ "min_same_top_pct": 88,
+ "max_vi_drop_pts": 5,
+ "why": "Trợ lý Vận hành cần gọi đúng tool và trả lời chính xác dữ liệu đơn hàng tiếng Việt: giữ mean KLD <= 0.05, top-1 trùng >= 88% so với BF16 và không tụt quá 5 điểm % (~1-2/30 câu) trên 30 task LogiX tiếng Việt."
 }

@@ -53,15 +53,28 @@ Cả 3 mức đều lệch đúng **0,00 %** (≤ 2 %) vì Qwen3 dùng GQA full-
 
 ## 3 · Quant ladder và gate
 
-Ngưỡng (đã ghi trong `submission/gate.json` trước khi đo): [điền ba ngưỡng và một câu lý do]
+**Ngưỡng gate** (đã ghi trong `submission/gate.json` lúc `2026-12-08T20:53:19`, trước thời điểm đo `2026-12-08T21:22:55`):
+- `max_mean_kld ≤ 0.05` · `min_same_top_pct ≥ 88 %` · `max_vi_drop_pts ≤ 5` điểm %.
+- Lý do: Trợ lý Vận hành cần gọi đúng tool và trả lời chính xác dữ liệu đơn hàng tiếng Việt nên cần giữ phân phối sát BF16 (`mean KLD ≤ 0.05`, trùng top-1 ≥ 88 %) và không tụt quá 5 điểm % (~1–2/30 câu) trên 30 task LogiX tiếng Việt.
 
-[điền: bảng kích thước, tg t/s ± độ lệch, pp t/s, mean KLD, same-top %, điểm tiếng Việt, qua/trượt gate. Quant tăng tốc pha nào, không tăng tốc pha nào?]
+Base logits 16-bit (`Qwen3-1.7B-BF16.kld`, 620 MB, 8 chunk × 512 token trên `data/logix/kld_text.txt`) được tự tính từ `Qwen3-1.7B-BF16.gguf`. Khi chạy `llama-bench` trên chính `Qwen3-1.7B-BF16.gguf` (3,21 GiB), GTX 1050 4 GB VRAM gặp `ErrorOutOfDeviceMemory` lúc cấp compute buffer 313 MiB nên bảng ladder đo hai bản có thể deploy trên GPU này là `Q4_K_M` và `Q8_0` (`llama-bench -p 512 -n 128 -r 5`, KLD 8 chunk so với BF16, 30 task tiếng Việt greedy so với `Q8_0`):
+
+| Bản | GiB | `tg128` (t/s) | `pp512` (t/s) | mean KLD | top-1 % | PPL ratio | VN /30 | Gate |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `Qwen3-1.7B-Q4_K_M` | 1.03 | **45.4 ± 1.7** | 310.9 ± 0.3 | 0.0187 | 90.54 | 1.0146 | 21/30 (70.0 %) | **QUA** |
+| `Qwen3-1.7B-Q8_0` | 1.71 | **32.0 ± 1.0** | 313.1 ± 0.9 | 0.0013 | 96.91 | 1.0016 | 22/30 (73.3 %) | **QUA** |
+
+**Nhận xét:**
+- **Quant tăng tốc pha decode, không tăng tốc pha prefill:** từ `Q8_0` xuống `Q4_K_M`, tốc độ decode `tg128` tăng **+41,9 %** (`32.0 → 45.4 t/s`) vì mỗi bước decode phải đọc lại toàn bộ trọng số (memory-bandwidth bound) và `Q4_K_M` nhỏ hơn ~40 % dung lượng (`1.71 → 1.03 GiB`). Ngược lại, prefill `pp512` gần như đứng yên (`313.1` vs `310.9 t/s`, chênh < 1 %) vì prefill bị giới hạn bởi năng lực tính toán (compute-bound).
+- **Cả hai bản đều QUA gate:** `Q4_K_M` đạt `mean KLD = 0.0187` (≤ 0,05), `same-top = 90.54 %` (≥ 88 %), và chỉ kém `Q8_0` đúng 1/30 câu tiếng Việt (tụt 3,33 điểm % ≤ 5 điểm %), đồng thời tiết kiệm ~0,68 GiB VRAM quý giá trên GTX 1050 4 GB để dành cho KV cache nhiều slot. Do đó chọn **`Qwen3-1.7B-Q4_K_M.gguf`** đưa vào Task 4.
 
 ![Quant ladder](../results/quant.svg)
 
 ## 4 · Knee
 
-[điền: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
+**SLO và dự đoán trước khi đo:** SLO cố định **TTFT p95 ≤ 2 s**, **ITL ≤ 100 ms**, tải open-loop Poisson (`shared` prefix đã warm-up mọi slot, `--n 20`, `--n-predict 32`, `ignore_eos=True`, `-c = 4096 × -np`). Dự đoán trên GTX 1050 Mobile 4 GB VRAM: `-np 2` sẽ dời knee cao hơn `-np 1` nhờ chồng lấp decode/prefill nhẹ, còn `-np 4` tiêu tốn gần 1,75 GiB KV cache (cộng 1,03 GiB weights ≈ 2,8 GiB VRAM) và làm chia nhỏ băng thông decode nên ITL tăng lên rõ rệt và knee khó vượt xa `-np 2`.
+
+[điền sau khi đo: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
 
 ![Knee](../results/sweep.svg)
 
